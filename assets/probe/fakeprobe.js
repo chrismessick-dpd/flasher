@@ -2,6 +2,7 @@
    commands stlink.js sends and keeps the flash controller's rules, so the page and the tests exercise the
    real command stream:
    - G0B1 (512 KB, two banks of 2 KB pages, double-word writes) on AP0;
+   - C011 (32 KB, one bank of 2 KB pages, double-word writes; the G0's controller) on AP0;
    - H563 (2 MB, two banks of 8 KB sectors, quad-word writes) on AP1, whose AP0 reaches no memory.
    Not modelled: timing, clocks, and peripherals beyond reading back what was written. */
 (function () {
@@ -13,7 +14,9 @@
 
   var CHIPS = {
     g0: { name: 'G0B1', ap: 0, cpuid: 0x410CC601, idAddr: 0x40015800, idcode: 0x20000467, flash: 512 * 1024, sector: 2048, unit: 8,
-      sizeAddr: 0x1FFF75E0, uidAddr: 0x1FFF7590, sram: 0x20000000, sramSize: 144 * 1024 },
+      sizeAddr: 0x1FFF75E0, uidAddr: 0x1FFF7590, sram: 0x20000000, sramSize: 144 * 1024, banks: 2 },
+    c0: { name: 'C011', ap: 0, cpuid: 0x410CC601, idAddr: 0x40015800, idcode: 0x10000443, flash: 32 * 1024, sector: 2048, unit: 8,
+      sizeAddr: 0x1FFF75A0, uidAddr: 0x1FFF7550, sram: 0x20000000, sramSize: 6 * 1024, banks: 1 },
     h5: { name: 'H563', ap: 1, cpuid: 0x411FD210, idAddr: 0x44024000, idcode: 0x10010484, flash: 2048 * 1024, sector: 8192, unit: 16,
       sizeAddr: 0x08FFF80C, uidAddr: 0x08FFF800, sram: 0x20000000, sramSize: 640 * 1024 }
   };
@@ -23,15 +26,16 @@
     o = o || {};
     var c = this.c = CHIPS[kind];
     this.kind = kind;
+    this.g0like = kind !== 'h5';   // the C0 has the G0's flash controller
     this.flash = new Uint8Array(c.flash).fill(0xFF);
     this.ram = new Uint8Array(c.sramSize);
     this.regs = {};        // peripheral words written (any address not modelled)
     this.halted = false; this.debugen = false; this.vc = false; this.inReset = false; this.resets = 0;
     this.locked = true; this.optLocked = true;
-    this.cr = 0; this.sr = 0; this.acr = kind === 'g0' ? (o.empty ? 1 << 16 : 0) | 0x600 : 0x13;
+    this.cr = 0; this.sr = 0; this.acr = this.g0like ? (o.empty ? 1 << 16 : 0) | 0x600 : 0x13;
     this.pending = null;   // a partly written unit: { addr, bytes }
     this.keyStep = 0; this.optKeyStep = 0;
-    if (kind === 'g0') { this.optr = 0xFFFFFEAA; this.opt = { 0x2C: 0x000000FF, 0x30: 0x000000FF, 0x4C: 0x000000FF, 0x50: 0x000000FF, 0x80: 0 }; }
+    if (this.g0like) { this.optr = 0xFFFFFEAA; this.opt = { 0x2C: 0x000000FF, 0x30: 0x000000FF, 0x4C: 0x000000FF, 0x50: 0x000000FF, 0x80: 0 }; }
     // H5: product state Open (0xED), BOOT_UBE ST-iRoT (0xC3), watchdogs by software, no resets on Stop/Standby.
     else { this.opt = { 0x50: 0x30F0EDD8, 0x70: 0xC3000000, 0x80: 0x080000C3, 0xE8: 0xFFFFFFFF, 0x1E8: 0xFFFFFFFF }; this.optcr = 1; }
     this.optPrg = {};
@@ -59,8 +63,7 @@
   };
 
   Chip.prototype.flashReg = function (off) {
-    var k = this.kind;
-    if (k === 'g0') {
+    if (this.g0like) {
       if (off === 0x00) return this.acr;
       if (off === 0x10) return this.sr;
       if (off === 0x14) return (this.cr | (this.locked ? 1 << 31 : 0) | (this.optLocked ? 1 << 30 : 0)) >>> 0;
@@ -107,25 +110,25 @@
   };
 
   Chip.prototype.flashWrite = function (a, v) {
-    var pg = this.kind === 'g0' ? 1 : 2, u = this.c.unit;
-    if (this.locked || !(this.cr & pg)) { this.err(this.kind === 'g0' ? 7 : 18); return; }
+    var pg = this.g0like ? 1 : 2, u = this.c.unit;
+    if (this.locked || !(this.cr & pg)) { this.err(this.g0like ? 7 : 18); return; }
     if (!this.pending) {
-      if (a % u) { this.err(this.kind === 'g0' ? 5 : 20); return; }
+      if (a % u) { this.err(this.g0like ? 5 : 20); return; }
       this.pending = { addr: a, bytes: [] };
-    } else if (a !== this.pending.addr + this.pending.bytes.length) { this.err(this.kind === 'g0' ? 7 : 20); this.pending = null; return; }
+    } else if (a !== this.pending.addr + this.pending.bytes.length) { this.err(this.g0like ? 7 : 20); this.pending = null; return; }
     this.pending.bytes.push.apply(this.pending.bytes, le(v));
     if (this.pending.bytes.length === u) {
       var o = this.pending.addr - 0x08000000, ok = true;
       for (var i = 0; i < u; i++) if (this.flash[o + i] !== 0xFF) ok = false;
-      if (!ok) this.err(this.kind === 'g0' ? 3 : 20);
+      if (!ok) this.err(this.g0like ? 3 : 20);
       else { this.flash.set(this.pending.bytes, o); this.writes.push(this.pending.addr); }
       this.pending = null;
     }
   };
 
   Chip.prototype.flashCtl = function (off, v) {
-    var k = this.kind, KEY1 = 0x45670123, KEY2 = 0xCDEF89AB;
-    if (k === 'g0') {
+    var KEY1 = 0x45670123, KEY2 = 0xCDEF89AB;
+    if (this.g0like) {
       if (off === 0x00) { this.acr = v; return; }
       if (off === 0x08) { if (v === KEY1) this.keyStep = 1; else if (v === KEY2 && this.keyStep === 1) { this.locked = false; this.keyStep = 0; } else this.keyStep = 0; return; }
       if (off === 0x0C) { if (this.locked) return; if (v === 0x08192A3B) this.optKeyStep = 1; else if (v === 0x4C5D6E7F && this.optKeyStep === 1) this.optLocked = false; return; }
@@ -139,12 +142,12 @@
       if (!(v & 1)) this.pending = null;   // PG off drops a half-written unit
       if (v & (1 << 16)) {
         if (v & 2) {
-          var page = (v >>> 3) & 0x3FF, bank = v & (1 << 13) ? 1 : 0, at = bank * (this.c.flash / 2) + page * 2048;
-          if (page >= 128) { this.err(7); return; }
+          var bs = this.c.flash / this.c.banks, page = (v >>> 3) & 0x3FF, bank = this.c.banks === 2 && (v & (1 << 13)) ? 1 : 0, at = bank * bs + page * 2048;
+          if (page >= bs / 2048) { this.err(7); return; }
           this.flash.fill(0xFF, at, at + 2048); this.log.push('erase page ' + (bank + 1) + ':' + page);
         } else if (v & (4 | (1 << 15))) {
-          if (v & 4) this.flash.fill(0xFF, 0, this.c.flash / 2);
-          if (v & (1 << 15)) this.flash.fill(0xFF, this.c.flash / 2);
+          if (v & 4) this.flash.fill(0xFF, 0, this.c.flash / this.c.banks);
+          if ((v & (1 << 15)) && this.c.banks === 2) this.flash.fill(0xFF, this.c.flash / 2);
           this.log.push('mass erase');
         }
         this.sr |= 1;

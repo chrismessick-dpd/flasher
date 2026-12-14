@@ -301,7 +301,7 @@
     var h = head('Registers', dev ? dev.name + ' registers' : 'Registers', 'Peripheral registers from ST\'s SVD files. Nothing is read until you open a peripheral or click Read; registers whose read changes them (FIFOs, flags cleared on read) are only read when you ask for that one.');
     h += '<div class="pb-reg-tools"><input class="input" type="search" id="r-filter" placeholder="Filter peripherals and registers" value="' + esc(v.filter) + '" data-change="r-filter">' +
       '<button class="btn" data-act="open-svd">Open an SVD file…</button>' + (dev ? '<span class="fl-muted">' + esc(v.name) + ' · ' + dev.p.length + ' peripherals</span>' : '') + '</div>';
-    if (!dev) return h + '<div class="card empty"><h2>No register file</h2><p>Connect to a G0B1 or H563 to load its registers, or open an SVD file for another chip.</p></div>' + recentLog();
+    if (!dev) return h + '<div class="card empty"><h2>No register file</h2><p>Connect to a G0B1 or H563 to load its registers, or open an SVD file for another chip (the C011 and C031 have none bundled).</p></div>' + recentLog();
     var f = v.filter.trim().toUpperCase();
     var list = dev.p.filter(function (p) { return !f || p.n.toUpperCase().indexOf(f) >= 0 || (p.g || '').toUpperCase().indexOf(f) >= 0 || p.r.some(function (r) { return r.n.toUpperCase().indexOf(f) >= 0; }); });
     h += list.map(function (p) {
@@ -367,7 +367,7 @@
     var h = head('Option bytes', 'Option bytes', 'The chip\'s fuses: protection, resets, watchdogs, boot, and write protection. Change a field, review the list of changes, and confirm. Settings that can lock a chip for good are shown but never written.');
     if (!S.target) return h + notConnected('Option bytes need a target.');
     var c = S.chip;
-    if (!c.family) return h + '<div class="card empty"><h2>Unknown chip</h2><p>Flasher knows the option bytes of the STM32G0B1 and STM32H563 so far.</p></div>' + recentLog();
+    if (!c.family) return h + '<div class="card empty"><h2>Unknown chip</h2><p>Flasher knows the option bytes of the STM32G0B1, C011, C031 and H563 so far.</p></div>' + recentLog();
     var o = S.ob;
     h += '<div class="card fl-pad"><div class="fl-row" style="margin-top:0"><button class="btn' + (o.cur ? '' : ' btn-primary') + '" data-act="ob-read"' + dis() + '>' + (o.cur ? 'Read again' : 'Read option bytes') + '</button>' +
       (o.cur ? '<span class="fl-muted">' + Object.keys(o.edits).length + ' changed</span><span class="fl-grow"></span><button class="btn" data-act="ob-reset"' + (Object.keys(o.edits).length ? '' : ' disabled') + '>Undo changes</button><button class="btn btn-primary" data-act="ob-review"' + (Object.keys(o.edits).length && !S.busy ? '' : ' disabled') + '>Review and write…</button>' : '') + '</div></div>';
@@ -523,7 +523,7 @@
         (rf ? '<div class="hint fl-bad" style="margin-top:6px"><b>Refused.</b> ' + esc(rf.why) + '</div>' : '') + (w ? '<div class="hint fl-warn" style="margin-top:6px"><b>Check.</b> ' + esc(w.why) + '</div>' : '') + '</li>';
     }).join('');
     if (rv.refused.length) { await confirmSheet('These changes can\'t be written', '<ul class="pb-diff">' + items + '</ul>', null, 'OK'); return; }
-    var reset = c.family.id === 'g0';
+    var reset = c.family.id !== 'h5';  // G0 and C0: OBL_LAUNCH resets the chip
     var ok = await confirmSheet('Write the option bytes?', '<p>On the ' + esc(c.name) + ':</p><ul class="pb-diff">' + items + '</ul>' +
       '<p class="fl-muted">' + (reset ? 'The chip reloads its option bytes, which resets it; this page then connects again.' : 'The new values apply at once or after the next reset.') + '</p>', 'WRITE', 'Write option bytes');
     if (!ok) return;

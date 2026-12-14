@@ -1,6 +1,7 @@
 /* STM32 flash and option bytes over SWD, register by register, as ST's HAL does it (STM32Cube FW_G0
-   1.6.3 and FW_H5 1.6.0: stm32*_hal_flash*.c). One family file's worth each: the G0 (G0B1 first) and the
-   H5 (H563 first). An unknown chip still connects for memory and registers, with no flash operations.
+   1.6.3, FW_C0 and FW_H5 1.6.0: stm32*_hal_flash*.c). One family file's worth each: the G0 (G0B1 first), the
+   C0 (C011 and C031) and the H5 (H563 first). An unknown chip still connects for memory and registers, with no
+   flash operations.
 
    Program: unlock, set PG, stream the image in 1 KB blocks (the flash stalls the bus while it programs),
    wait for BSY after each block, check the error bits, then read it all back. A block that fails is read
@@ -30,7 +31,7 @@
 
   // ── STM32G0 (RM0444). Dual bank on the G0B1/G0C1: 2 KB pages, numbered within each bank, BKER for bank 2.
   var G0 = {
-    id: 'g0', unit: 8, base: 0x40022000, flashBase: 0x08000000,
+    id: 'g0', unit: 8, empty: true, base: 0x40022000, flashBase: 0x08000000,
     ACR: 0x00, KEYR: 0x08, OPTKEYR: 0x0C, SR: 0x10, CR: 0x14, OPTR: 0x20,
     SR_ERR: 0xC3FA,        // OPERR, PROGERR, WRPERR, PGAERR, SIZERR, PGSERR, MISERR, FASTERR, RDERR, OPTVERR
     SR_BUSY: (1 << 16) | (1 << 17) | (1 << 18),
@@ -48,6 +49,32 @@
     chip.dual = dual;
     chip.swapped = dual && !(optr & (1 << 20));
     chip.bankSize = dual ? chip.flashSize / 2 : chip.flashSize;
+    chip.sectorSize = 2048;
+    chip.rdp = optr & 0xFF;
+    chip.protection = chip.rdp === 0xAA ? 'Level 0 (none)' : chip.rdp === 0xCC ? 'Level 2 (permanent)' : 'Level 1 (read protection)';
+  };
+
+  /* ── STM32C0 (RM0490). The G0's flash controller, single bank: the same KEYR, SR, CR and OPTR offsets and
+     bits, 2 KB pages (PNB from bit 3), double-word writes, and the EMPTY latch (PROGEMPTY, ACR bit 16).
+     Checked against stm32c011xx.h. Only the C011 and C031 (32 KB, 16 pages) are listed: the C071 and larger
+     have more pages and wider WRP fields, not checked yet. No bundled SVD. */
+  var C0 = {
+    id: 'c0', unit: 8, empty: true, base: 0x40022000, flashBase: 0x08000000,
+    ACR: 0x00, KEYR: 0x08, OPTKEYR: 0x0C, SR: 0x10, CR: 0x14, OPTR: 0x20,
+    SR_ERR: G0.SR_ERR,
+    SR_BUSY: (1 << 16) | (1 << 18),  // BSY1, CFGBSY
+    CR_PG: 1, CR_PER: 2, CR_MER1: 4, CR_BKER: 0, CR_MER2: 0, CR_STRT: 1 << 16, CR_OPTSTRT: 1 << 17,
+    CR_OBL_LAUNCH: 1 << 27, CR_OPTLOCK: 1 << 30, CR_LOCK: 1 << 31,
+    devices: { 0x443: 'STM32C011', 0x453: 'STM32C031' },
+    svd: {},
+    sizeAddr: 0x1FFF75A0, uidAddr: 0x1FFF7550,
+    errNames: G0.errNames
+  };
+  C0.layout = async function (t, chip) {
+    var optr = await t.r32(this.base + this.OPTR);
+    chip.dual = false;
+    chip.swapped = false;
+    chip.bankSize = chip.flashSize;
     chip.sectorSize = 2048;
     chip.rdp = optr & 0xFF;
     chip.protection = chip.rdp === 0xAA ? 'Level 0 (none)' : chip.rdp === 0xCC ? 'Level 2 (permanent)' : 'Level 1 (read protection)';
@@ -79,7 +106,7 @@
     chip.protection = 'Product state: ' + (this.STATES[chip.state] || hex(chip.state, 2)) + (chip.tzen ? ', TrustZone on' : '');
   };
 
-  var FAMILIES = [G0, H5];
+  var FAMILIES = [G0, C0, H5];
 
   // Shared: which erase units (pages or sectors) cover [lo, hi).
   function sectorsFor(chip, lo, hi) {
@@ -260,15 +287,16 @@
     }
   }
 
-  // After programming a G0 that was blank at power-on: its EMPTY latch would boot the ROM on the next reset.
+  // After programming a G0 or C0 that was blank at power-on: its EMPTY latch would boot the ROM on the next reset.
   async function afterProgram(t, chip, log) {
-    if (chip.family !== G0) return;
-    var acr = await t.r32(G0.base + G0.ACR);
+    var fam = chip.family;
+    if (!fam || !fam.empty) return;
+    var acr = await t.r32(fam.base + fam.ACR);
     if (acr & (1 << 16)) {
       var first = await t.r32(chip.flashBase);
       if (first !== 0xFFFFFFFF) {
-        await t.w32(G0.base + G0.ACR, (acr & ~(1 << 16)) >>> 0);
-        var again = await t.r32(G0.base + G0.ACR);
+        await t.w32(fam.base + fam.ACR, (acr & ~(1 << 16)) >>> 0);
+        var again = await t.r32(fam.base + fam.ACR);
         if (log) log(again & (1 << 16) ? 'FLASH_ACR.EMPTY is still set: the next reset may boot the ROM bootloader. Power-cycle the board.' : 'Cleared FLASH_ACR.EMPTY, so the next reset boots the new image.');
       }
     }
@@ -321,6 +349,30 @@
     { key: 'WRP2B_END', reg: 0x50, lsb: 16, width: 7, label: 'Bank 2 write protection B: last page', num: true, guard: wrpWarn, dual: true },
     { key: 'BOOT_LOCK', reg: 0x80, lsb: 16, width: 1, label: 'Boot lock (secure area)', values: yes('On', 'Off'), refuse: 'Boot lock forces the chip to boot its secure area and can lock it out. Flasher never changes it.' }
   ];
+  /* C0 option bytes, from stm32c011xx.h. Unlike the G0, BORR_LEV is at bit 9 and BORF_LEV at 11; there is no
+     bank swap or dual bank; SECURE_MUXING_EN is bit 23; WRP fields are 4 bits (16 pages). */
+  C0.options = [
+    G0.options.filter(function (f) { return f.key === 'RDP'; })[0],
+    { key: 'BOR_EN', reg: 0x20, lsb: 8, width: 1, label: 'Brown-out reset', values: yes('On', 'Off') },
+    { key: 'BORR_LEV', reg: 0x20, lsb: 9, width: 2, label: 'Brown-out rising threshold', values: LEVELS },
+    { key: 'BORF_LEV', reg: 0x20, lsb: 11, width: 2, label: 'Brown-out falling threshold', values: LEVELS },
+    { key: 'nRST_STOP', reg: 0x20, lsb: 13, width: 1, label: 'Entering Stop', values: yes('No reset', 'Reset') },
+    { key: 'nRST_STDBY', reg: 0x20, lsb: 14, width: 1, label: 'Entering Standby', values: yes('No reset', 'Reset') },
+    { key: 'nRST_SHDW', reg: 0x20, lsb: 15, width: 1, label: 'Entering Shutdown', values: yes('No reset', 'Reset') },
+    { key: 'IWDG_SW', reg: 0x20, lsb: 16, width: 1, label: 'Independent watchdog', values: yes('Started by software', 'Started by hardware at reset') },
+    { key: 'IWDG_STOP', reg: 0x20, lsb: 17, width: 1, label: 'IWDG in Stop', values: yes('Runs', 'Frozen') },
+    { key: 'IWDG_STDBY', reg: 0x20, lsb: 18, width: 1, label: 'IWDG in Standby', values: yes('Runs', 'Frozen') },
+    { key: 'WWDG_SW', reg: 0x20, lsb: 19, width: 1, label: 'Window watchdog', values: yes('Started by software', 'Started by hardware at reset') },
+    { key: 'RAM_PARITY_CHECK', reg: 0x20, lsb: 22, width: 1, label: 'SRAM parity check', values: yes('Off', 'On') },
+    { key: 'SECURE_MUXING_EN', reg: 0x20, lsb: 23, width: 1, label: 'Multiple-bonding security', values: yes('On', 'Off'),
+      guard: function () { return { warn: 'This decides how pins shared by several GPIOs on small packages are driven. Leave it as the board was designed.' }; } }
+  ].concat(G0.options.filter(function (f) { return ['nBOOT_SEL', 'nBOOT1', 'nBOOT0', 'NRST_MODE', 'IRHEN'].indexOf(f.key) >= 0; })).concat([
+    { key: 'WRP1A_STRT', reg: 0x2C, lsb: 0, width: 4, label: 'Write protection A: first page', num: true, guard: wrpWarn },
+    { key: 'WRP1A_END', reg: 0x2C, lsb: 16, width: 4, label: 'Write protection A: last page', num: true, guard: wrpWarn },
+    { key: 'WRP1B_STRT', reg: 0x30, lsb: 0, width: 4, label: 'Write protection B: first page', num: true, guard: wrpWarn },
+    { key: 'WRP1B_END', reg: 0x30, lsb: 16, width: 4, label: 'Write protection B: last page', num: true, guard: wrpWarn },
+    { key: 'BOOT_LOCK', reg: 0x80, lsb: 16, width: 1, label: 'Boot lock (secure area)', values: yes('On', 'Off'), refuse: 'Boot lock forces the chip to boot its secure area and can lock it out. Flasher never changes it.' }
+  ]);
   function wrpWarn() { return { warn: 'A write-protected range (first page ≤ last page) can\'t be erased or programmed until the protection is removed. First page > last page means no protection.' }; }
 
   H5.options = [
@@ -430,7 +482,7 @@
   }
 
   FL.stm32 = {
-    FAMILIES: FAMILIES, G0: G0, H5: H5, identify: identify, sectorsFor: sectorsFor, eraseSectors: eraseSectors, massErase: massErase,
+    FAMILIES: FAMILIES, G0: G0, C0: C0, H5: H5, identify: identify, sectorsFor: sectorsFor, eraseSectors: eraseSectors, massErase: massErase,
     program: program, verify: verify, afterProgram: afterProgram, readOptions: readOptions, writeOptions: writeOptions, review: review,
     padded: padded, bits: bits, setBits: setBits, hex: hex
   };

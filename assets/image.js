@@ -74,6 +74,12 @@
     var flash = mem(b.flash), ram = mem(b.ram), dfu = usb(b.dfu);
     if (!flash) return bad('flash needs base and size.');
     if (!ram) return bad('ram needs base and size.');
+    // A board with no USB bootloader (README, *Probe boards*): its images are programmed from the Debug probe
+    // tab only, so it has no dfu, run, or touch. flash and ram still check the image.
+    if (b.kind === 'probe') return {
+      id: id, kind: 'probe', name: str(b.name, 80) || id, mcu: str(b.mcu, 60), flash: flash, ram: ram, dfu: null,
+      run: null, runs: [], touchBaud: 0, detach: [], layout: '', manualDfu: [], notes: str(b.notes, 1200)
+    };
     if (!dfu) return bad('dfu needs vid and pid.');
     // run: the USB id of the board's own firmware, which takes the touch. runAlso: the ids of other
     // firmware the same board may be running (another code base built for it), each touched the same

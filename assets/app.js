@@ -628,8 +628,19 @@
     }
     // One panel: the update. The board's console is the Console tab.
     h += '<div class="card fl-panel' + (detailsHidden() ? ' terse' : '') + '"><div class="fl-tabs" role="tablist"><button role="tab" class="on" aria-selected="true">' + esc(b.kind === 'bridge' ? BRIDGE_TAB : 'Flash') + '</button>' + detailsBtn() + '</div>' +
-      '<div class="fl-tab-body">' + (b.kind === 'bridge' ? bridgeHtml(c, run) : flashHtml(c, run)) + '</div></div>';
+      '<div class="fl-tab-body">' + (b.kind === 'bridge' ? bridgeHtml(c, run) : b.kind === 'probe' ? probeBoardHtml(c) : flashHtml(c, run)) + '</div></div>';
     return h + '</div>';
+  }
+  // A board with no USB bootloader: its firmware goes on from the Debug probe tab, which takes the picked image.
+  function probeBoardHtml(c) {
+    var b = c.board;
+    return '<div class="fl-flash"><p class="fl-intro">' + esc(b.name) + (b.mcu ? ' (' + esc(b.mcu) + ')' : '') + ' has no USB bootloader, so it’s programmed with a debug probe: an ST-LINK or J-Link on its SWD header.</p>' +
+      '<ol class="fl-steps">' +
+      '<li class="fl-step"><span class="fl-num">1</span><div><div class="fl-step-title">Connect the probe</div><div class="fl-step-sub">SWDIO, SWCLK, GND and NRST to the board’s SWD header, and the board powered.</div></div></li>' +
+      '<li class="fl-step"><span class="fl-num">2</span><div><div class="fl-step-title">Open the Debug probe tab</div><div class="fl-step-sub">Connect, then Erase &amp; program: it takes this firmware, erases only the pages it covers, writes, verifies, and resets into it.</div></div></li>' +
+      '</ol>' + (b.notes ? '<p class="note">' + esc(b.notes) + '</p>' : '') +
+      '<div class="fl-row"><button class="btn btn-primary" data-act="top-tab" data-tab="probe">Open the Debug probe tab</button>' +
+      (S.bytesError ? '<span class="fl-bad">' + esc(S.bytesError) + '</span>' : S.bytesReady ? '<span class="fl-muted">' + I.fmtBytes(c.fw.size) + ', ready.</span>' : '<span class="fl-muted">Fetching…</span>') + '</div></div>';
   }
 
   // The ⓘ at the top right of a flash panel hides its explanations (the intro and each step's text),

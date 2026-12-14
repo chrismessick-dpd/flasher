@@ -104,6 +104,12 @@
     eq(x.chip.name, 'STM32H562/H563/H573'); eq(x.chip.ap, 1); eq(x.chip.flashSize, 2048 * 1024); eq(x.chip.sectorSize, 8192);
     ok(/Open/.test(x.chip.protection), x.chip.protection);
   });
+  test('Connect under reset: C011 on AP0, one bank of 2 KB pages, identified', async function () {
+    var x = await stlinkTarget('c0');
+    eq(x.chip.name, 'STM32C011'); eq(x.chip.devId, 0x443); eq(x.chip.family.id, 'c0'); eq(x.chip.flashSize, 32 * 1024);
+    ok(!x.chip.dual, 'single bank'); eq(x.chip.sectorSize, 2048); ok(/Level 0/.test(x.chip.protection), x.chip.protection);
+    eq(x.chip.uid.length, 24, 'unique ID from 0x1FFF7550');
+  });
   test('Hot plug leaves the core running and untouched', async function () {
     var x = await stlinkTarget('g0', { hot: true });
     ok(!x.sim.halted, 'still running'); ok(!x.sim.debugen, 'debug not switched on');
@@ -191,6 +197,31 @@
     await X.verify(x.t, at, data);
     ok(r.redone > 0, 'redone ' + r.redone);
   });
+  test('C011: erase only what the image covers, program, verify, keep the last page', async function () {
+    var x = await stlinkTarget('c0'), data = pattern(21000, 3);
+    x.sim.flash.fill(0x5A, 0x7800, 0x8000);  // a parameter page the image doesn't cover
+    x.sim.flash.fill(0, 0, 0x6000);
+    var list = X.sectorsFor(x.chip, 0x08000000, 0x08000000 + data.length);
+    eq(list.length, 11); eq(list[10].index, 10); ok(list.every(function (l) { return l.bank === 1; }));
+    await X.eraseSectors(x.t, x.chip, list);
+    ok(x.sim.log.indexOf('erase page 1:10') >= 0 && x.sim.log.indexOf('erase page 1:15') < 0, x.sim.log.join());
+    await X.program(x.t, x.chip, 0x08000000, data);
+    await X.verify(x.t, 0x08000000, data);
+    eq(x.sim.flash[0x7800], 0x5A, 'the parameter page survives'); ok(x.sim.locked, 'locked again');
+  });
+  test('C011: the PROGEMPTY latch is cleared after a first image', async function () {
+    var x = await stlinkTarget('c0', { empty: true }), data = pattern(64);
+    ok(x.sim.acr & (1 << 16), 'set before');
+    await X.program(x.t, x.chip, 0x08000000, data);
+    var lines = []; await X.afterProgram(x.t, x.chip, function (l) { lines.push(l); });
+    ok(!(x.sim.acr & (1 << 16)), 'cleared'); ok(/Cleared/.test(lines[0]));
+  });
+  test('C011: mass erase (MER1 only) and an image past 32 KB refused', async function () {
+    var x = await stlinkTarget('c0'); x.sim.flash.fill(0);
+    await X.massErase(x.t, x.chip);
+    ok(x.sim.flash.every(function (b) { return b === 0xFF; }));
+    await rejects(X.program(x.t, x.chip, 0x08007FF0, pattern(32)), /outside/);
+  });
   test('Refuses an image outside the flash', async function () {
     var x = await stlinkTarget('g0');
     await rejects(X.program(x.t, x.chip, 0x0807FFF0, pattern(64)), /outside/);
@@ -231,6 +262,15 @@
     var t2 = new T.Target(x.p, { sleep: noSleep }), chip2 = await t2.connect({ underReset: true });
     var cur = await X.readOptions(t2, chip2);
     eq(cur.BORR_LEV, 2); eq(cur.BOREN, 1); eq(cur.WRP1A_END, 3); eq(cur.RDP, 0xAA, 'untouched');
+  });
+  test('C011: option fields at the C0\'s own bits; RDP 2 and boot lock refused; a change is launched', async function () {
+    var x = await stlinkTarget('c0'), cur = await X.readOptions(x.t, x.chip);
+    eq(cur.RDP, 0xAA); eq(cur.NRST_MODE, 3); ok(cur.DUAL_BANK === undefined && cur.nSWAP_BANK === undefined, 'no bank options');
+    eq(X.review(x.chip, cur, { RDP: 0xCC }).refused.length, 1); eq(X.review(x.chip, cur, { BOOT_LOCK: 1 }).refused.length, 1);
+    var r = await X.writeOptions(x.t, x.chip, { BORR_LEV: 2, BORF_LEV: 1, WRP1A_STRT: 15, WRP1A_END: 0 });
+    ok(r.reset, 'OBL_LAUNCH resets');
+    eq((x.sim.optr >>> 9) & 3, 2, 'BORR_LEV at bit 9'); eq((x.sim.optr >>> 11) & 3, 1, 'BORF_LEV at bit 11');
+    eq(x.sim.opt[0x2C] & 0xF, 15);
   });
   test('H563: product state, boot entry, and TrustZone are refused; BOR is written', async function () {
     var x = await stlinkTarget('h5'), cur = await X.readOptions(x.t, x.chip);

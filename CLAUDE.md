@@ -239,7 +239,7 @@ bootloader. Read `README.md` first, and `../CLAUDE.md` for the suite's hard rule
 1. Run `python tools/stamp_version.py`.
 2. Serve the tools folder with preview `signoff-suite-alt` (port 8774), and open
    `flasher/tests/test.html`. It should show PASS (73 tests as of 2026-11-17).
-3. Run `python tests/test_publish.py` (24 tests), and open `flasher/tests/probe.html` (PASS, 36 tests).
+3. Run `python tests/test_publish.py` (24 tests), and open `flasher/tests/probe.html` (PASS, 41 tests).
 4. Check `flasher/index.html?demo` and flash something: the simulated flash takes about 5 s.
 5. In the browser pane, scripts are cached: fetch changed files with `{cache: 'reload'}` before
    reloading.

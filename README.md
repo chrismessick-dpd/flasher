@@ -109,6 +109,14 @@ everything after the sync. A response to an older request is read past; only a t
 damaged-frame answer resends. A COMMIT whose answer was lost is refused when resent; Flasher then
 reads the record from INFO.
 
+## Probe boards
+
+A board with no USB bootloader (a small part with only a UART ROM bootloader, say) is `"kind": "probe"` in the
+manifest: `name`, `mcu`, `flash`, `ram`, and `notes`, with no `dfu`, `run`, or touch. Its images are a `.bin`,
+`.hex`, or `.elf` uploaded on a project page, checked against `flash` and `ram` as any image is. Picking one shows
+how to connect a probe and a button to the **Debug probe** tab, which takes the image and programs it (*Debug probe*;
+the chip must be one the tab can write). The Serial bootloader steps never appear for it.
+
 ## Windows driver
 
 Chrome and Edge reach a USB device on Windows only when it uses WinUSB. The board's serial port
@@ -208,7 +216,8 @@ users.json            flasher_data only: the People list
       "layout": "@Internal Flash  /0x08000000/256*02Kg",
       "manualDfu": ["step", "step"],
       "notes": "…"
-    }
+    },
+    "<probe board id>": { "kind": "probe", "name": "…", "mcu": "…", "flash": { … }, "ram": { … }, "notes": "…" }
   },
   "firmware": [
     { "id": "blink", "board": "<board id>", "name": "Blink", "summary": "…", "description": "…",
@@ -381,10 +390,11 @@ Connect holds NRST low while it attaches (**Under reset**, the default), so the 
 can't have turned off the SWD pins; NRST must be wired to the probe. Untick it to attach to a running chip
 without stopping or touching it.
 
-Chips: the STM32G0B1/G0C1 (two banks of 2 KB pages, double-word writes) and the STM32H562/H563/H573 (two banks
-of 8 KB sectors, quad-word writes; its core is on access port 1). The sequences follow ST's HAL. Another chip
+Chips: the STM32G0B1/G0C1 (two banks of 2 KB pages, double-word writes), the STM32C011 and C031 (the G0's flash
+controller, one bank of 2 KB pages, double-word writes; checked against ST's `stm32c011xx.h`, with no bundled SVD),
+and the STM32H562/H563/H573 (two banks of 8 KB sectors, quad-word writes; its core is on access port 1). The sequences follow ST's HAL. Another chip
 still connects for memory and registers. Writing a flash with its banks swapped, or with TrustZone on, is
-refused for now. After programming a G0 that was blank at power-on, Flasher clears its `FLASH_ACR.EMPTY` latch
+refused for now. After programming a G0 or C0 that was blank at power-on, Flasher clears its `FLASH_ACR.EMPTY` latch
 so the next reset boots the new image, not the ROM.
 
 Probes: the ST-LINK/V2, V2-1, and V3 (firmware V2J26 or later; V2J28 or V3 for the H5's access port 1), with

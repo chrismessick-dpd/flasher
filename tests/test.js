@@ -230,6 +230,11 @@
     eq(b.detach.length, 1, 'detach ids'); eq(b.detach[0].vid, 0x1D50); eq(b.detach[0].pid, 0x606F); eq(b.detach[0].name, 'Adapter');
     eq(BOARD.detach.length, 0, 'a board without detach');
   });
+  test('cleanBoard: a probe board needs flash and ram, and has no USB ids', function () {
+    var p = [], b = I.cleanBoard('probe-only', { kind: 'probe', name: 'Sensor MCU', mcu: 'STM32C011', flash: { base: '0x08000000', size: '0x7800' }, ram: { base: '0x20000000', size: '0x1800' }, dfu: { vid: '0x0483', pid: '0xDF11' } }, p);
+    eq(p.length, 0, p.join()); eq(b.kind, 'probe'); eq(b.flash.size, 0x7800); eq(b.dfu, null, 'dfu ignored'); eq(b.runs.length, 0); eq(b.touchBaud, 0);
+    var p2 = []; eq(I.cleanBoard('p2', { kind: 'probe', flash: { base: '0x08000000', size: '0x8000' } }, p2), null); ok(/ram/.test(p2[0]), p2.join());
+  });
   test('detach: DETACH to the runtime interface; a willDetach device needs no reset', function () {
     var dev = F.runtimeDevice();
     return D.detach(dev, { sleep: noSleep }).then(function (r) {
