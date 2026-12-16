@@ -81,7 +81,7 @@
       S.catalog.fetch(f).then(function (bytes) { fileImgs[k] = { segments: FL.files.parse(f.path, bytes).segments }; render(); },
         function (e) { fileImgs[k] = { error: e.code === 'mismatch' ? 'The image in the repo doesn’t match its recorded SHA-256.' : e.message || String(e) }; render(); });
     }
-    var fw = Object.assign({}, f, { split: true, local: true, kind: 'units', units: [], parts: [], segments: st.segments || null });
+    var fw = Object.assign({}, f, { split: true, local: true, stored: true, kind: 'units', units: [], parts: [], segments: st.segments || null });
     if (st.loading) fw.error = 'Reading ' + f.name + '…'; else if (st.error) fw.error = st.error;
     return fw;
   }
@@ -610,7 +610,8 @@
       h += '<div class="hint"><b>From Signoff FW</b>' + esc(lr.target + ' ' + lr.version) + ', ' + esc(FL.fwr.LABEL[lr.state].toLowerCase()) + '. Its SHA-256 was checked when it was read.</div>' + relBanner(lr);
     }
     if (fw.local && S.local && S.local.jig) h += jigHint(S.local.jig);
-    if (fw.local) {
+    // A stored image (fileImageFw) is local too, but it isn't S.local's file: no board picker for it.
+    if (fw.local && !fw.stored) {
       // Every board, those reached through another board's passthrough too (a .hex or .elf is split into its blocks).
       var opts = Object.keys(boards()).map(function (id) { return '<option value="' + esc(id) + '"' + (S.local.boardId === id ? ' selected' : '') + '>' + esc(boards()[id].name) + (boards()[id].kind === 'bridge' ? ' (through its passthrough)' : '') + '</option>'; }).join('');
       h += '<div class="card fl-pad"><div class="field"><label for="local-board">Board</label><select class="input" id="local-board" data-change="local-board">' + opts +
@@ -622,9 +623,9 @@
       // Collapsible; the choice is kept for this browser (flasher.v1.about). FTEs edit the name and project in its
       // header (docs/working-projects.md); the fields stop the click so the card doesn't fold.
       h += '<details class="card fl-about" data-toggle="about"' + (aboutOpen() ? ' open' : '') + '><summary><span class="fl-about-title">About this firmware</span>' +
-        (canEdit() ? fwEditHtml(fw) : '<span class="fl-about-sum">' + esc(fw.summary || '') + '</span>') +
+        (canEdit() && !fw.stored ? fwEditHtml(fw) : '<span class="fl-about-sum">' + esc(fw.summary || '') + '</span>') +
         '<svg class="fl-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>' +
-        '<div class="fl-desc">' + (canEdit() && fw.summary ? '<p><b>' + esc(fw.summary) + '</b></p>' : '') + esc(fw.description || (fw.uploadedBy ? 'Uploaded by ' + fw.uploadedBy + (fw.published ? ', ' + fmtDate(fw.published) : '') + '.' : '')) + '</div></details>';
+        '<div class="fl-desc">' + (canEdit() && !fw.stored && fw.summary ? '<p><b>' + esc(fw.summary) + '</b></p>' : '') + esc(fw.description || (fw.uploadedBy ? 'Uploaded by ' + fw.uploadedBy + (fw.published ? ', ' + fmtDate(fw.published) : '') + '.' : '')) + '</div></details>';
     }
     // One panel: the update. The board's console is the Console tab.
     h += '<div class="card fl-panel' + (detailsHidden() ? ' terse' : '') + '"><div class="fl-tabs" role="tablist"><button role="tab" class="on" aria-selected="true">' + esc(b.kind === 'bridge' ? BRIDGE_TAB : 'Flash') + '</button>' + detailsBtn() + '</div>' +
